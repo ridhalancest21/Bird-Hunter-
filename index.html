@@ -1,0 +1,963 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Bird Hunter – Pemburu Target Cerdas</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- FontAwesome for Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&display=swap" rel="stylesheet">
+    
+    <!-- MediaPipe Hands CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <style>
+        * {
+            font-family: 'Fredoka', cursive, sans-serif;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        /* Custom Canvas Background & Animations */
+        .game-bg {
+            background: linear-gradient(180deg, #38bdf8 0%, #7dd3fc 50%, #bae6fd 75%, #86efac 100%);
+        }
+
+        @keyframes floatCloud {
+            0% { transform: translateX(-100%); }
+            100% { transform: translateX(100vw); }
+        }
+
+        @keyframes floatBird {
+            0% { transform: translate(-10%, 0) scaleX(1); }
+            49% { transform: translate(110vw, -30px) scaleX(1); }
+            50% { transform: translate(110vw, -30px) scaleX(-1); }
+            99% { transform: translate(-10%, 10px) scaleX(-1); }
+            100% { transform: translate(-10%, 0) scaleX(1); }
+        }
+
+        .animate-cloud-slow {
+            animation: floatCloud 35s linear infinite;
+        }
+        .animate-cloud-fast {
+            animation: floatCloud 22s linear infinite;
+        }
+        .animate-bird-1 {
+            animation: floatBird 16s ease-in-out infinite;
+        }
+        .animate-bird-2 {
+            animation: floatBird 22s ease-in-out infinite 5s;
+        }
+
+        /* Floating Balloon Animation */
+        @keyframes balloonBob {
+            0%, 100% { transform: translateY(0px) rotate(-2deg); }
+            50% { transform: translateY(-12px) rotate(2deg); }
+        }
+
+        .balloon-item {
+            animation: balloonBob 3s ease-in-out infinite;
+            transition: transform 0.2s ease, scale 0.2s ease;
+        }
+        .balloon-item:hover {
+            transform: scale(1.08) translateY(-5px);
+        }
+
+        /* Laser Crosshair / Reticle Styling */
+        #custom-reticle {
+            pointer-events: none;
+            position: absolute;
+            transform: translate(-50%, -50%);
+            z-index: 999;
+            transition: width 0.1s, height 0.1s;
+        }
+
+        .pinch-active {
+            transform: translate(-50%, -50%) scale(0.75) !important;
+            filter: drop-shadow(0 0 12px #ef4444);
+        }
+
+        /* Modal Backdrop Fade */
+        .modal-fade {
+            background-color: rgba(15, 23, 42, 0.65);
+            backdrop-filter: blur(4px);
+        }
+    </style>
+</head>
+<body class="game-bg h-screen w-screen overflow-hidden relative select-none">
+
+    <!-- Reticle Gesture / Pointer Visualizer -->
+    <div id="custom-reticle" class="hidden">
+        <div class="relative flex items-center justify-center w-14 h-14">
+            <div class="absolute inset-0 rounded-full border-4 border-yellow-300 border-dashed animate-spin" style="animation-duration: 8s;"></div>
+            <div class="w-6 h-6 rounded-full bg-red-500 border-2 border-white shadow-lg flex items-center justify-center">
+                <div class="w-2 h-2 rounded-full bg-white"></div>
+            </div>
+            <!-- Target Lock Pins -->
+            <div class="absolute -top-1 w-2 h-2 bg-yellow-300 rounded-full"></div>
+            <div class="absolute -bottom-1 w-2 h-2 bg-yellow-300 rounded-full"></div>
+            <div class="absolute -left-1 w-2 h-2 bg-yellow-300 rounded-full"></div>
+            <div class="absolute -right-1 w-2 h-2 bg-yellow-300 rounded-full"></div>
+        </div>
+    </div>
+
+    <!-- Hidden Video Element for MediaPipe Input -->
+    <video id="webcam-video" class="hidden" playsinline></video>
+
+    <!-- PIP Camera Preview Box -->
+    <div id="camera-pip" class="hidden absolute bottom-4 right-4 z-40 bg-slate-900 border-4 border-yellow-400 rounded-2xl overflow-hidden shadow-2xl w-36 h-28 sm:w-48 sm:h-36 flex flex-col items-center justify-center">
+        <canvas id="pip-canvas" class="w-full h-full object-cover -scale-x-100"></canvas>
+        <div class="absolute top-1 left-2 bg-black/60 px-2 py-0.5 rounded text-[10px] text-yellow-300 font-bold flex items-center gap-1">
+            <span class="w-2 h-2 rounded-full bg-red-500 animate-ping"></span> KONTROL GESTURE
+        </div>
+    </div>
+
+    <!-- Background Animated Decor (Clouds & Birds) -->
+    <div class="absolute inset-0 pointer-events-none overflow-hidden z-0">
+        <!-- Clouds -->
+        <div class="absolute top-8 left-0 animate-cloud-slow opacity-80">
+            <i class="fa-solid fa-cloud text-white text-7xl filter drop-shadow-md"></i>
+        </div>
+        <div class="absolute top-24 left-0 animate-cloud-fast opacity-90" style="animation-delay: -10s;">
+            <i class="fa-solid fa-cloud text-sky-100 text-9xl filter drop-shadow-lg"></i>
+        </div>
+        <!-- Animated Flying Birds -->
+        <div class="absolute top-16 left-0 animate-bird-1 text-amber-600 text-4xl">
+            <i class="fa-solid fa-dove filter drop-shadow-md"></i>
+        </div>
+        <div class="absolute top-32 left-0 animate-bird-2 text-sky-700 text-3xl">
+            <i class="fa-solid fa-crow filter drop-shadow-md"></i>
+        </div>
+
+        <!-- Trees and Hills Bottom Graphic -->
+        <div class="absolute bottom-0 inset-x-0 h-28 bg-emerald-600 rounded-t-full scale-110 flex items-end justify-around px-8 opacity-90">
+            <i class="fa-solid fa-tree text-emerald-800 text-8xl -mb-2"></i>
+            <i class="fa-solid fa-tree text-emerald-900 text-9xl -mb-4"></i>
+            <i class="fa-solid fa-tree text-emerald-700 text-7xl -mb-1"></i>
+            <i class="fa-solid fa-tree text-emerald-800 text-9xl -mb-3"></i>
+        </div>
+    </div>
+
+    <!-- MAIN CONTAINER APP -->
+    <div class="relative z-10 h-full w-full flex flex-col justify-between p-4 max-w-6xl mx-auto">
+
+        <!-- TOP NAVIGATION BAR -->
+        <header id="navbar" class="hidden bg-white/95 backdrop-blur-md rounded-2xl shadow-xl border-4 border-yellow-400 p-3 sm:px-6 flex justify-between items-center transition-all duration-300">
+            <!-- Player Info -->
+            <div class="flex items-center space-x-3">
+                <div class="w-12 h-12 rounded-full bg-amber-400 border-2 border-white flex items-center justify-center text-white text-2xl shadow">
+                    <i class="fa-solid fa-user-ninja"></i>
+                </div>
+                <div>
+                    <span class="text-xs text-slate-500 font-bold uppercase tracking-wider block">Pemburu</span>
+                    <h2 id="nav-player-name" class="text-lg sm:text-xl font-bold text-slate-800 leading-none">Pemain</h2>
+                </div>
+            </div>
+
+            <!-- Level & Score Stats -->
+            <div class="flex items-center space-x-3 sm:space-x-8">
+                <!-- Level Badge -->
+                <div class="bg-sky-100 border-2 border-sky-400 px-3 py-1.5 rounded-xl text-center">
+                    <span class="text-[10px] text-sky-600 font-bold uppercase block">Level</span>
+                    <span id="nav-level-num" class="text-lg font-black text-sky-800">1 / 5</span>
+                </div>
+
+                <!-- Timer Badge -->
+                <div id="timer-box" class="bg-amber-100 border-2 border-amber-400 px-3 py-1.5 rounded-xl text-center min-w-[70px]">
+                    <span class="text-[10px] text-amber-600 font-bold uppercase block"><i class="fa-solid fa-clock"></i> Waktu</span>
+                    <span id="nav-timer" class="text-lg font-black text-amber-800">30s</span>
+                </div>
+
+                <!-- Score Badge -->
+                <div class="bg-emerald-100 border-2 border-emerald-400 px-4 py-1.5 rounded-xl text-center">
+                    <span class="text-[10px] text-emerald-600 font-bold uppercase block">Skor</span>
+                    <span id="nav-score" class="text-xl font-black text-emerald-700">0</span>
+                </div>
+            </div>
+        </header>
+
+        <!-- SCREEN 1: START / REGISTRATION SCREEN -->
+        <main id="screen-start" class="my-auto flex flex-col items-center justify-center text-center px-4">
+            <div class="bg-white/95 backdrop-blur-md border-8 border-yellow-400 rounded-3xl p-6 sm:p-10 shadow-2xl max-w-xl w-full relative overflow-hidden">
+                <div class="absolute -top-12 -right-12 text-yellow-300 opacity-30 text-9xl">
+                    <i class="fa-solid fa-feather-pointed"></i>
+                </div>
+
+                <div class="inline-block bg-amber-400 text-amber-950 font-black px-4 py-1 rounded-full text-sm mb-3 shadow">
+                    GAME EDUKASI BAHASA INDONESIA • KELAS 5 SD
+                </div>
+
+                <h1 class="text-3xl sm:text-5xl font-black text-slate-800 tracking-tight mb-2 drop-shadow">
+                    BIRD HUNTER
+                </h1>
+                <p class="text-lg sm:text-xl font-bold text-sky-600 mb-6">
+                    "Pemburu Target Cerdas - Materi Idiom"
+                </p>
+
+                <!-- Input Player Name Form -->
+                <div class="space-y-4 mb-6">
+                    <div class="text-left">
+                        <label class="block text-sm font-bold text-slate-700 mb-1 ml-1">Nama Pemburu Cerdas:</label>
+                        <input type="text" id="input-player-name" placeholder="Masukkan nama kamu disini..." 
+                            class="w-full px-5 py-3.5 rounded-2xl border-4 border-sky-300 focus:border-yellow-400 focus:outline-none text-lg font-bold text-slate-800 shadow-inner transition">
+                    </div>
+                </div>
+
+                <!-- Control Mode Options Buttons -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <button onclick="startGame('mouse')" class="group relative bg-emerald-500 hover:bg-emerald-600 text-white font-black py-4 px-6 rounded-2xl shadow-lg border-b-4 border-emerald-700 active:translate-y-1 transition flex flex-col items-center justify-center">
+                        <i class="fa-solid fa-mouse-pointer text-2xl mb-1 group-hover:scale-110 transition"></i>
+                        <span>MAIN MOUSE / TOUCH</span>
+                        <span class="text-[11px] font-normal opacity-90">Klik / Tap Balon Langsung</span>
+                    </button>
+
+                    <button onclick="startGame('camera')" class="group relative bg-sky-500 hover:bg-sky-600 text-white font-black py-4 px-6 rounded-2xl shadow-lg border-b-4 border-sky-700 active:translate-y-1 transition flex flex-col items-center justify-center">
+                        <i class="fa-solid fa-camera text-2xl mb-1 group-hover:scale-110 transition"></i>
+                        <span>AKTIFKAN KAMERA</span>
+                        <span class="text-[11px] font-normal opacity-90">Kendalikan Telunjuk & Pinch</span>
+                    </button>
+                </div>
+
+                <div class="mt-6 text-xs text-slate-500 flex items-center justify-center gap-2">
+                    <i class="fa-solid fa-circle-info text-sky-500 text-sm"></i>
+                    <span>Tembak balon jawaban yang tepat untuk mengumpulkan skor tertinggi!</span>
+                </div>
+            </div>
+        </main>
+
+        <!-- SCREEN 2: GAMEPLAY ARENA -->
+        <main id="screen-gameplay" class="hidden flex-1 flex flex-col justify-between py-4 relative">
+            
+            <!-- Question Card Box -->
+            <div class="bg-white/95 backdrop-blur-md border-4 border-sky-400 rounded-2xl p-4 sm:p-6 shadow-xl max-w-3xl mx-auto w-full text-center relative">
+                <div class="flex items-center justify-between mb-2">
+                    <span id="question-tag" class="bg-sky-500 text-white text-xs font-extrabold px-3 py-1 rounded-full uppercase tracking-wider">
+                        PERTANYAAN 1 (LOTS)
+                    </span>
+                    <span id="question-progress" class="text-xs font-bold text-slate-500">
+                        Soal 1 dari 3
+                    </span>
+                </div>
+                <h3 id="question-text" class="text-lg sm:text-2xl font-black text-slate-800 leading-snug">
+                    Memuat pertanyaan...
+                </h3>
+            </div>
+
+            <!-- Floating Target Balloons Area -->
+            <div id="balloons-container" class="relative flex-1 my-4 w-full max-w-4xl mx-auto flex items-center justify-around flex-wrap gap-4 px-4">
+                <!-- Balloons inserted dynamically by JavaScript -->
+            </div>
+
+            <!-- Helpful Gesture Indicator Footer Banner -->
+            <div id="gesture-guide-banner" class="hidden bg-slate-900/80 backdrop-blur-sm text-white px-4 py-2 rounded-xl mx-auto text-xs font-bold flex items-center gap-3 border border-slate-700">
+                <div class="flex items-center gap-1 text-yellow-400">
+                    <i class="fa-solid fa-hand-pointer"></i> <span>Arahkan Telunjuk</span>
+                </div>
+                <span class="text-slate-500">•</span>
+                <div class="flex items-center gap-1 text-emerald-400">
+                    <i class="fa-solid fa-hand-back-fist"></i> <span>Pinch (Jepit Jempol & Telunjuk) untuk Memilih</span>
+                </div>
+            </div>
+        </main>
+
+        <!-- SCREEN 3: END / RESULTS SCREEN -->
+        <main id="screen-result" class="hidden my-auto flex flex-col items-center justify-center text-center px-4">
+            <div class="bg-white/95 backdrop-blur-md border-8 border-yellow-400 rounded-3xl p-6 sm:p-10 shadow-2xl max-w-xl w-full relative">
+                
+                <div id="result-icon-container" class="w-24 h-24 mx-auto mb-4 rounded-full bg-yellow-400 flex items-center justify-center text-white text-5xl shadow-lg border-4 border-white animate-bounce">
+                    <i class="fa-solid fa-trophy"></i>
+                </div>
+
+                <h1 id="result-title" class="text-3xl sm:text-4xl font-black text-slate-800 mb-2">HEBAT SEKALI!</h1>
+                <p id="result-appreciation" class="text-lg font-bold text-sky-600 mb-6">Selamat [Nama], kamu telah menyelesaikan seluruh petualangan!</p>
+
+                <!-- Stars Rating Graphic -->
+                <div id="stars-container" class="flex justify-center gap-2 text-4xl text-amber-400 mb-6">
+                    <i class="fa-solid fa-star"></i>
+                    <i class="fa-solid fa-star"></i>
+                    <i class="fa-solid fa-star"></i>
+                </div>
+
+                <!-- Final Score Card -->
+                <div class="bg-slate-50 border-2 border-slate-200 rounded-2xl p-4 mb-6 grid grid-cols-2 gap-4 text-center">
+                    <div>
+                        <span class="text-xs text-slate-500 font-bold block">TOTAL SKOR</span>
+                        <span id="result-final-score" class="text-3xl font-black text-emerald-600">1500</span>
+                    </div>
+                    <div>
+                        <span class="text-xs text-slate-500 font-bold block">LEVEL DICAPAI</span>
+                        <span id="result-final-level" class="text-3xl font-black text-sky-600">5 / 5</span>
+                    </div>
+                </div>
+
+                <!-- Play Again Action Button -->
+                <button onclick="resetGame()" class="w-full bg-yellow-400 hover:bg-yellow-500 text-amber-950 font-black py-4 px-6 rounded-2xl shadow-lg border-b-4 border-yellow-600 active:translate-y-1 transition text-lg flex items-center justify-center gap-2">
+                    <i class="fa-solid fa-rotate-right"></i>
+                    <span>MAIN AGAIN / ULANG PERMAINAN</span>
+                </button>
+            </div>
+        </main>
+    </div>
+
+    <!-- EDUCATIONAL FEEDBACK MODAL (JIKA JAWABAN SALAH) -->
+    <div id="modal-feedback" class="hidden fixed inset-0 z-50 modal-fade flex items-center justify-center p-4">
+        <div class="bg-white rounded-3xl border-4 border-red-400 max-w-md w-full p-6 text-center shadow-2xl transform transition-all scale-100">
+            <div class="w-16 h-16 bg-red-100 text-red-500 rounded-full flex items-center justify-center text-3xl mx-auto mb-3 border-2 border-red-300">
+                <i class="fa-solid fa-lightbulb"></i>
+            </div>
+            <h3 class="text-2xl font-black text-slate-800 mb-1">Yuk, Belajar Lagi!</h3>
+            <p id="modal-feedback-idiom" class="text-sm font-bold text-sky-600 mb-3">Idiom: "..."</p>
+            
+            <div class="bg-amber-50 border border-amber-200 rounded-2xl p-4 text-slate-700 text-sm font-medium mb-6 text-left leading-relaxed">
+                <span class="font-bold text-amber-800 block mb-1">Penjelasan Singkat:</span>
+                <p id="modal-feedback-text">Penjelasan edukasi ramah anak akan muncul di sini.</p>
+            </div>
+
+            <button onclick="closeFeedbackModal()" class="w-full bg-sky-500 hover:bg-sky-600 text-white font-black py-3 rounded-xl border-b-4 border-sky-700 active:translate-y-0.5 transition">
+                LANJUTKAN PERMAINAN <i class="fa-solid fa-arrow-right ml-1"></i>
+            </button>
+        </div>
+    </div>
+
+
+    <!-- GAME SCRIPT LOGIC -->
+    <script>
+        /* ==========================================================================
+           1. GAME DATA & QUESTIONS (KURIKULUM KELAS 5 SD - IDIOM)
+           ========================================================================== */
+        const GAME_LEVELS = [
+            {
+                level: 1,
+                name: "Taman Pemula",
+                questions: [
+                    {
+                        type: "LOTS",
+                        tag: "Level 1 - Mengidentifikasi",
+                        question: "Apa arti dari idiom 'Buah Tangan'?",
+                        options: [
+                            { text: "Oleh-oleh", correct: true },
+                            { text: "Buah Segar", correct: false },
+                            { text: "Hasil Kerja", correct: false }
+                        ],
+                        idiom: "Buah Tangan",
+                        explanation: "'Buah tangan' artinya adalah oleh-oleh yang dibawa seseorang saat pulang dari bepergian."
+                    },
+                    {
+                        type: "MOTS",
+                        tag: "Level 1 - Menerapkan",
+                        question: "Ayah bekerja keras membanting tulang demi keluarga. 'Membanting tulang' artinya...",
+                        options: [
+                            { text: "Bekerja Sangat Keras", correct: true },
+                            { text: "Jatuh Terpeleset", correct: false },
+                            { text: "Berolahraga", correct: false }
+                        ],
+                        idiom: "Membanting Tulang",
+                        explanation: "'Membanting tulang' adalah kiasan untuk orang yang bekerja keras dan tekun."
+                    },
+                    {
+                        type: "HOTS",
+                        tag: "Level 1 - Menganalisis",
+                        question: "Meskipun Toni menjadi juara satu lomba melukis, ia tetap tidak sombong dan menyapa semua temannya. Sikap Toni mencerminkan idiom...",
+                        options: [
+                            { text: "Rendah Hati", correct: true },
+                            { text: "Besar Kepala", correct: false },
+                            { text: "Tinggi Hati", correct: false }
+                        ],
+                        idiom: "Rendah Hati",
+                        explanation: "'Rendah hati' artinya tidak sombong atau ramah, meskipun memiliki banyak kelebihan."
+                    }
+                ]
+            },
+            {
+                level: 2,
+                name: "Hutan Kata",
+                questions: [
+                    {
+                        type: "LOTS",
+                        tag: "Level 2 - Mengidentifikasi",
+                        question: "Idiom 'Gulung Tikar' sering digunakan untuk menggambarkan keadaan...",
+                        options: [
+                            { text: "Bangkrut / Usaha Tutup", correct: true },
+                            { text: "Merapikan Rumah", correct: false },
+                            { text: "Tidur Nyenyak", correct: false }
+                        ],
+                        idiom: "Gulung Tikar",
+                        explanation: "'Gulung tikar' berarti mengalami kerugian atau kebangkrutan dalam bidang usaha."
+                    },
+                    {
+                        type: "MOTS",
+                        tag: "Level 2 - Menerapkan",
+                        question: "Ketika terjadi kesalahpahaman, Budi menyelesaikannya dengan 'Kepala Dingin'. Maksudnya adalah...",
+                        options: [
+                            { text: "Tenang dan Sabar", correct: true },
+                            { text: "Menggunakan Es", correct: false },
+                            { text: "Marah-marah", correct: false }
+                        ],
+                        idiom: "Kepala Dingin",
+                        explanation: "'Kepala dingin' artinya bersikap tenang, sabar, dan tidak menggunakan emosi saat menyelesaikan masalah."
+                    },
+                    {
+                        type: "HOTS",
+                        tag: "Level 2 - Menganalisis",
+                        question: "Pak Eko sangat percaya kepada Dika karena ia selalu jujur dan cekatan dalam mengelola toko. Dika menjadi 'Tangan Kanan' Pak Eko. Artinya Dika adalah...",
+                        options: [
+                            { text: "Orang Kepercayaan", correct: true },
+                            { text: "Tukang Pukul", correct: false },
+                            { text: "Kerabat Dekat", correct: false }
+                        ],
+                        idiom: "Tangan Kanan",
+                        explanation: "'Tangan kanan' merujuk pada orang yang sangat dipercayai untuk membantu tugas-tugas penting."
+                    }
+                ]
+            },
+            {
+                level: 3,
+                name: "Lembah Makna",
+                questions: [
+                    {
+                        type: "LOTS",
+                        tag: "Level 3 - Mengidentifikasi",
+                        question: "Apa arti dari ungkapan idiom 'Panjang Tangan'?",
+                        options: [
+                            { text: "Suka Mencuri", correct: true },
+                            { text: "Suka Membantu", correct: false },
+                            { text: "Orang Tinggi", correct: false }
+                        ],
+                        idiom: "Panjang Tangan",
+                        explanation: "'Panjang tangan' adalah sebutan atau idiom negatif bagi orang yang suka mengambil barang orang lain (mencuri)."
+                    },
+                    {
+                        type: "MOTS",
+                        tag: "Level 3 - Menerapkan",
+                        question: "Siti adalah anak yang 'Ringan Tangan', sehingga ia disukai oleh banyak teman-temannya. Maksudnya Siti...",
+                        options: [
+                            { text: "Suka Membantu", correct: true },
+                            { text: "Suka Memukul", correct: false },
+                            { text: "Pemalas", correct: false }
+                        ],
+                        idiom: "Ringan Tangan",
+                        explanation: "'Ringan tangan' memiliki arti positif yaitu suka menolong atau rajin membantu sesama."
+                    },
+                    {
+                        type: "HOTS",
+                        tag: "Level 3 - Menganalisis",
+                        question: "Ketika Vas Bunga di kelas pecah, Rio yang tidak tahu apa-apa dituduh oleh teman-temannya. Rio menjadi 'Kambing Hitam'. Idiom 'Kambing Hitam' berarti...",
+                        options: [
+                            { text: "Orang yang Dipersalahkan", correct: true },
+                            { text: "Orang yang Penakut", correct: false },
+                            { text: "Hewan Peliharaan", correct: false }
+                        ],
+                        idiom: "Kambing Hitam",
+                        explanation: "'Kambing hitam' adalah orang yang dituduh atau dipersalahkan atas kesalahan yang tidak dilakukannya."
+                    }
+                ]
+            },
+            {
+                level: 4,
+                name: "Bukit Ungkapan",
+                questions: [
+                    {
+                        type: "LOTS",
+                        tag: "Level 4 - Mengidentifikasi",
+                        question: "Apa makna dari idiom 'Kabar Angin'?",
+                        options: [
+                            { text: "Berita Belum Jelas / Rumor", correct: true },
+                            { text: "Udara Sehar", correct: false },
+                            { text: "Angin Kencang", correct: false }
+                        ],
+                        idiom: "Kabar Angin",
+                        explanation: "'Kabar angin' adalah kabar atau berita yang belum pasti kebenarannya (desas-desus)."
+                    },
+                    {
+                        type: "MOTS",
+                        tag: "Level 4 - Menerapkan",
+                        question: "Deni selalu 'Bintang Lapangan' setiap kali pertandingan sepak bola sekolah diadakan. Artinya Deni adalah...",
+                        options: [
+                            { text: "Pemain Terbaik", correct: true },
+                            { text: "Penonton Paling Ramai", correct: false },
+                            { text: "Wasit Pertandingan", correct: false }
+                        ],
+                        idiom: "Bintang Lapangan",
+                        explanation: "'Bintang lapangan' berarti pemain yang paling menonjol atau terbaik dalam pertandingan."
+                    },
+                    {
+                        type: "HOTS",
+                        tag: "Level 4 - Menganalisis",
+                        question: "Setelah memenangkan hadiah utama, Andi menjadi 'Besar Kepala' dan tidak mau lagi menyapa teman-teman lamanya. 'Besar Kepala' bermakna...",
+                        options: [
+                            { text: "Sombong / Angkuh", correct: true },
+                            { text: "Pintar Sekali", correct: false },
+                            { text: "Kepalanya Membesar", correct: false }
+                        ],
+                        idiom: "Besar Kepala",
+                        explanation: "'Besar kepala' adalah sifat sombong atau angkuh karena merasa lebih unggul dari orang lain."
+                    }
+                ]
+            },
+            {
+                level: 5,
+                name: "Puncak Pemburu Cerdas",
+                questions: [
+                    {
+                        type: "LOTS",
+                        tag: "Level 5 - Mengidentifikasi",
+                        question: "Ungkapan 'Mata Keranjang' ditujukan kepada seseorang yang...",
+                        options: [
+                            { text: "Sangat Gemar Melihat Lawan Jenis", correct: true },
+                            { text: "Suka Berolahraga Basket", correct: false },
+                            { text: "Matanya Sakit", correct: false }
+                        ],
+                        idiom: "Mata Keranjang",
+                        explanation: "'Mata keranjang' adalah idiom yang menggambarkan sifat orang yang mudah tertarik melihat lawan jenis."
+                    },
+                    {
+                        type: "MOTS",
+                        tag: "Level 5 - Menerapkan",
+                        question: "Ibu membeli banyak barang saat diskon karena ia tergiur 'Lapar Mata'. Arti 'Lapar Mata' adalah...",
+                        options: [
+                            { text: "Ingin Membeli Karena Tergiur Melihatnya", correct: true },
+                            { text: "Belum Makan Seharian", correct: false },
+                            { text: "Mata Sakit Perih", correct: false }
+                        ],
+                        idiom: "Lapar Mata",
+                        explanation: "'Lapar mata' berarti timbul rasa ingin memiliki/membeli sesuatu hanya karena tergiur melihatnya."
+                    },
+                    {
+                        type: "HOTS",
+                        tag: "Level 5 - Menganalisis",
+                        question: "Rina bersedih karena karyanya dikritik, tetapi ibunya meminta Rina untuk 'Lapang Dada' menerima masukan tersebut agar karyanya makin bagus. 'Lapang Dada' berarti...",
+                        options: [
+                            { text: "Ikhlas dan Sabar", correct: true },
+                            { text: "Dada Terasa Sakit", correct: false },
+                            { text: "Bernapas Panjang", correct: false }
+                        ],
+                        idiom: "Lapang Dada",
+                        explanation: "'Lapang dada' berarti bersikap ikhlas, sabar, dan terbuka menerima kenyataan atau nasihat."
+                    }
+                ]
+            }
+        ];
+
+        /* ==========================================================================
+           2. WEB AUDIO API - SYNTHESIZER SOUND EFFECTS
+           ========================================================================== */
+        class SoundFX {
+            constructor() {
+                this.ctx = null;
+            }
+
+            init() {
+                if (!this.ctx) {
+                    this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+                }
+            }
+
+            // Sound balloon popping
+            playPop() {
+                this.init();
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(400, this.ctx.currentTime);
+                osc.frequency.exponentialRampToValueAtTime(80, this.ctx.currentTime + 0.08);
+                gain.gain.setValueAtTime(0.5, this.ctx.currentTime);
+                gain.gain.linearRampToValueAtTime(0.01, this.ctx.currentTime + 0.08);
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start();
+                osc.stop(this.ctx.currentTime + 0.08);
+            }
+
+            // Sound correct answer
+            playCorrect() {
+                this.init();
+                const now = this.ctx.currentTime;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'triangle';
+                osc.frequency.setValueAtTime(523.25, now); // C5
+                osc.frequency.setValueAtTime(659.25, now + 0.1); // E5
+                osc.frequency.setValueAtTime(783.99, now + 0.2); // G5
+                gain.gain.setValueAtTime(0.3, now);
+                gain.gain.linearRampToValueAtTime(0.01, now + 0.4);
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start();
+                osc.stop(now + 0.4);
+            }
+
+            // Sound wrong answer
+            playWrong() {
+                this.init();
+                const now = this.ctx.currentTime;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'sawtooth';
+                osc.frequency.setValueAtTime(220, now); // A3
+                osc.frequency.setValueAtTime(164.81, now + 0.15); // E3
+                gain.gain.setValueAtTime(0.3, now);
+                gain.gain.linearRampToValueAtTime(0.01, now + 0.35);
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start();
+                osc.stop(now + 0.35);
+            }
+
+            // Sound victory game finish
+            playVictory() {
+                this.init();
+                const notes = [523.25, 659.25, 783.99, 1046.50];
+                notes.forEach((freq, i) => {
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    const start = this.ctx.currentTime + (i * 0.12);
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(freq, start);
+                    gain.gain.setValueAtTime(0.3, start);
+                    gain.gain.linearRampToValueAtTime(0.01, start + 0.3);
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+                    osc.start(start);
+                    osc.stop(start + 0.3);
+                });
+            }
+        }
+
+        const sounds = new SoundFX();
+
+        /* ==========================================================================
+           3. GAME STATE MANAGEMENT
+           ========================================================================== */
+        let gameState = {
+            playerName: "Pemburu",
+            controlMode: "mouse", // 'mouse' or 'camera'
+            currentLevelIdx: 0,
+            currentQuestionIdx: 0,
+            score: 0,
+            timer: 30,
+            timerInterval: null,
+            isPinchLocked: false, // Prevents multi-pinch triggers
+            cameraActive: false
+        };
+
+        const balloonColors = [
+            { bg: "bg-red-400", border: "border-red-500", shadow: "shadow-red-200" },
+            { bg: "bg-amber-400", border: "border-amber-500", shadow: "shadow-amber-200" },
+            { bg: "bg-sky-400", border: "border-sky-500", shadow: "shadow-sky-200" },
+            { bg: "bg-emerald-400", border: "border-emerald-500", shadow: "shadow-emerald-200" },
+            { bg: "bg-purple-400", border: "border-purple-500", shadow: "shadow-purple-200" }
+        ];
+
+        /* ==========================================================================
+           4. GAME LIFECYCLE & SCREEN NAVIGATION
+           ========================================================================== */
+        function startGame(mode) {
+            const nameInput = document.getElementById('input-player-name').value.trim();
+            gameState.playerName = nameInput || "Pemburu Cerdas";
+            gameState.controlMode = mode;
+            gameState.currentLevelIdx = 0;
+            gameState.currentQuestionIdx = 0;
+            gameState.score = 0;
+
+            // UI Screen Switching
+            document.getElementById('screen-start').classList.add('hidden');
+            document.getElementById('screen-result').classList.add('hidden');
+            document.getElementById('navbar').classList.remove('hidden');
+            document.getElementById('screen-gameplay').classList.remove('hidden');
+
+            // Set Player Nav Display
+            document.getElementById('nav-player-name').innerText = gameState.playerName;
+            document.getElementById('nav-score').innerText = gameState.score;
+
+            if (mode === 'camera') {
+                document.getElementById('custom-reticle').classList.remove('hidden');
+                document.getElementById('camera-pip').classList.remove('hidden');
+                document.getElementById('gesture-guide-banner').classList.remove('hidden');
+                initMediaPipeCamera();
+            } else {
+                document.getElementById('custom-reticle').classList.add('hidden');
+                document.getElementById('camera-pip').classList.add('hidden');
+                document.getElementById('gesture-guide-banner').classList.add('hidden');
+            }
+
+            loadQuestion();
+        }
+
+        function loadQuestion() {
+            clearInterval(gameState.timerInterval);
+            
+            const levelData = GAME_LEVELS[gameState.currentLevelIdx];
+            const qData = levelData.questions[gameState.currentQuestionIdx];
+
+            // Update Navbar Level & Timer
+            document.getElementById('nav-level-num').innerText = `${levelData.level} / ${GAME_LEVELS.length}`;
+            gameState.timer = 30;
+            document.getElementById('nav-timer').innerText = `${gameState.timer}s`;
+
+            // Start Question Countdown
+            gameState.timerInterval = setInterval(() => {
+                gameState.timer--;
+                document.getElementById('nav-timer').innerText = `${gameState.timer}s`;
+                if (gameState.timer <= 0) {
+                    clearInterval(gameState.timerInterval);
+                    handleTimeOut();
+                }
+            }, 1000);
+
+            // Populate Question Card UI
+            document.getElementById('question-tag').innerText = qData.tag;
+            document.getElementById('question-progress').innerText = `Level ${levelData.level} • Soal ${gameState.currentQuestionIdx + 1} dari 3`;
+            document.getElementById('question-text').innerText = `"${qData.question}"`;
+
+            // Render Target Balloons
+            const container = document.getElementById('balloons-container');
+            container.innerHTML = '';
+
+            // Shuffle options for variation
+            const shuffledOptions = [...qData.options].sort(() => Math.random() - 0.5);
+
+            shuffledOptions.forEach((opt, idx) => {
+                const color = balloonColors[idx % balloonColors.length];
+                
+                const balloon = document.createElement('div');
+                balloon.className = `balloon-item cursor-pointer relative flex flex-col items-center justify-center p-6 w-44 sm:w-56 h-52 sm:h-64 ${color.bg} border-4 ${color.border} rounded-full text-white font-extrabold text-center shadow-xl hover:shadow-2xl transition transform`;
+                balloon.dataset.correct = opt.correct;
+                
+                // Balloon Content HTML
+                balloon.innerHTML = `
+                    <div class="z-10 px-2 drop-shadow-md text-base sm:text-lg leading-tight">
+                        ${opt.text}
+                    </div>
+                    <!-- Balloon String Graphic -->
+                    <div class="absolute -bottom-6 w-1 h-8 bg-amber-800/40 rounded-full"></div>
+                    <div class="absolute -bottom-2 w-4 h-3 bg-amber-700 rounded-b-md"></div>
+                    <!-- Shiny Light Highlight Reflection -->
+                    <div class="absolute top-4 left-6 w-6 h-10 bg-white/30 rounded-full rotate-45 pointer-events-none"></div>
+                `;
+
+                // Add Click/Touch Listener for Mouse Mode & Fallback
+                balloon.addEventListener('click', () => {
+                    processAnswer(opt.correct, balloon);
+                });
+
+                container.appendChild(balloon);
+            });
+        }
+
+        function processAnswer(isCorrect, element) {
+            clearInterval(gameState.timerInterval);
+
+            if (isCorrect) {
+                sounds.playPop();
+                sounds.playCorrect();
+                gameState.score += 100;
+                document.getElementById('nav-score').innerText = gameState.score;
+
+                // Visual Pop Effect
+                if (element) {
+                    element.classList.add('scale-125', 'opacity-0');
+                }
+
+                setTimeout(() => {
+                    nextStep();
+                }, 400);
+
+            } else {
+                sounds.playWrong();
+                const qData = GAME_LEVELS[gameState.currentLevelIdx].questions[gameState.currentQuestionIdx];
+                showFeedbackModal(qData.idiom, qData.explanation);
+            }
+        }
+
+        function handleTimeOut() {
+            sounds.playWrong();
+            const qData = GAME_LEVELS[gameState.currentLevelIdx].questions[gameState.currentQuestionIdx];
+            showFeedbackModal(qData.idiom, "Waktu habis! " + qData.explanation);
+        }
+
+        function nextStep() {
+            gameState.currentQuestionIdx++;
+
+            if (gameState.currentQuestionIdx >= GAME_LEVELS[gameState.currentLevelIdx].questions.length) {
+                // Completed Level
+                gameState.currentQuestionIdx = 0;
+                gameState.currentLevelIdx++;
+
+                if (gameState.currentLevelIdx >= GAME_LEVELS.length) {
+                    // Game Complete
+                    showEndScreen();
+                    return;
+                }
+            }
+
+            loadQuestion();
+        }
+
+        /* ==========================================================================
+           5. EDUCATIONAL FEEDBACK MODAL
+           ========================================================================== */
+        function showFeedbackModal(idiom, explanation) {
+            document.getElementById('modal-feedback-idiom').innerText = `Idiom: "${idiom}"`;
+            document.getElementById('modal-feedback-text').innerText = explanation;
+            document.getElementById('modal-feedback').classList.remove('hidden');
+        }
+
+        function closeFeedbackModal() {
+            document.getElementById('modal-feedback').classList.add('hidden');
+            nextStep();
+        }
+
+        /* ==========================================================================
+           6. END GAME & RESULTS
+           ========================================================================== */
+        function showEndScreen() {
+            sounds.playVictory();
+            clearInterval(gameState.timerInterval);
+
+            document.getElementById('screen-gameplay').classList.add('hidden');
+            document.getElementById('screen-result').classList.remove('hidden');
+
+            document.getElementById('result-appreciation').innerText = `Hore! Selamat ${gameState.playerName}, kamu adalah Pemburu Target Cerdas sejati!`;
+            document.getElementById('result-final-score').innerText = gameState.score;
+            document.getElementById('result-final-level').innerText = `${gameState.currentLevelIdx} / ${GAME_LEVELS.length}`;
+
+            // Rating Stars
+            const starsContainer = document.getElementById('stars-container');
+            starsContainer.innerHTML = '';
+            let starsCount = gameState.score >= 1200 ? 3 : (gameState.score >= 800 ? 2 : 1);
+            
+            for (let i = 0; i < 3; i++) {
+                const star = document.createElement('i');
+                if (i < starsCount) {
+                    star.className = 'fa-solid fa-star text-amber-400';
+                } else {
+                    star.className = 'fa-regular fa-star text-slate-300';
+                }
+                starsContainer.appendChild(star);
+            }
+        }
+
+        function resetGame() {
+            document.getElementById('screen-result').classList.add('hidden');
+            document.getElementById('navbar').classList.add('hidden');
+            document.getElementById('screen-start').classList.remove('hidden');
+
+            // Hide Reticle & Camera PIP
+            document.getElementById('custom-reticle').classList.add('hidden');
+            document.getElementById('camera-pip').classList.add('hidden');
+        }
+
+        /* ==========================================================================
+           7. MEDIAPIPE HAND TRACKING & PINCH GESTURE CONTROL
+           ========================================================================== */
+        let hands = null;
+        let camera = null;
+
+        function initMediaPipeCamera() {
+            if (gameState.cameraActive) return;
+
+            const videoElement = document.getElementById('webcam-video');
+            const pipCanvas = document.getElementById('pip-canvas');
+            const pipCtx = pipCanvas.getContext('2d');
+
+            hands = new Hands({
+                locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+            });
+
+            hands.setOptions({
+                maxNumHands: 1,
+                modelComplexity: 1,
+                minDetectionConfidence: 0.6,
+                minTrackingConfidence: 0.6
+            });
+
+            hands.onResults((results) => {
+                // Draw PIP Stream
+                pipCanvas.width = videoElement.videoWidth || 320;
+                pipCanvas.height = videoElement.videoHeight || 240;
+                pipCtx.save();
+                pipCtx.clearRect(0, 0, pipCanvas.width, pipCanvas.height);
+                pipCtx.drawImage(results.image, 0, 0, pipCanvas.width, pipCanvas.height);
+                
+                if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                    const landmarks = results.multiHandLandmarks[0];
+                    drawConnectors(pipCtx, landmarks, HAND_CONNECTIONS, { color: '#facc15', lineWidth: 3 });
+                    drawLandmarks(pipCtx, landmarks, { color: '#ef4444', lineWidth: 1, radius: 4 });
+
+                    // Track Index Finger Tip (Landmark 8) & Thumb Tip (Landmark 4)
+                    const indexTip = landmarks[8];
+                    const thumbTip = landmarks[4];
+
+                    // Convert Normalized Coordinates to Screen Coordinates (Flipped X for selfie mirror)
+                    const screenX = (1 - indexTip.x) * window.innerWidth;
+                    const screenY = indexTip.y * window.innerHeight;
+
+                    // Move Reticle Pointer
+                    const reticle = document.getElementById('custom-reticle');
+                    reticle.style.left = `${screenX}px`;
+                    reticle.style.top = `${screenY}px`;
+
+                    // Calculate Pinch Distance between Thumb & Index Tip
+                    const distance = Math.hypot(
+                        (indexTip.x - thumbTip.x),
+                        (indexTip.y - thumbTip.y)
+                    );
+
+                    // Threshold for Pinch Gesture (typically < 0.08 normalized distance)
+                    const isPinching = distance < 0.075;
+
+                    if (isPinching) {
+                        reticle.classList.add('pinch-active');
+                        if (!gameState.isPinchLocked) {
+                            gameState.isPinchLocked = true;
+                            triggerGestureTargetSelect(screenX, screenY);
+                        }
+                    } else {
+                        reticle.classList.remove('pinch-active');
+                        gameState.isPinchLocked = false;
+                    }
+                }
+                pipCtx.restore();
+            });
+
+            camera = new Camera(videoElement, {
+                onFrame: async () => {
+                    await hands.send({ image: videoElement });
+                },
+                width: 640,
+                height: 480
+            });
+
+            camera.start()
+                .then(() => { gameState.cameraActive = true; })
+                .catch(err => {
+                    console.error("Camera access denied or error: ", err);
+                    alert("Kamera tidak dapat diakses. Permainan beralih ke Mode Mouse/Touch.");
+                    gameState.controlMode = 'mouse';
+                    document.getElementById('custom-reticle').classList.add('hidden');
+                    document.getElementById('camera-pip').classList.add('hidden');
+                    document.getElementById('gesture-guide-banner').classList.add('hidden');
+                });
+        }
+
+        // Raycasting / Hit-testing element at Reticle (X, Y) Position
+        function triggerGestureTargetSelect(x, y) {
+            const elements = document.elementsFromPoint(x, y);
+            for (let el of elements) {
+                const balloon = el.closest('.balloon-item');
+                if (balloon) {
+                    const isCorrect = balloon.dataset.correct === 'true';
+                    processAnswer(isCorrect, balloon);
+                    break;
+                }
+            }
+        }
+    </script>
+</body>
+</html>
